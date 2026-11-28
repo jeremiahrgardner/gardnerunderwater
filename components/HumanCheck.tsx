@@ -33,7 +33,16 @@ function loadScript(): Promise<void> {
 }
 
 let widgetId: string | undefined;
+let container: HTMLElement | null = null;
 let mountedAt = 0;
+
+// Read the token by widget ID, falling back to the widget's own hidden field.
+// (On gardnerexpedition.co the stored ID went stale while the widget held a valid token.)
+function currentToken(): string {
+  try { if (widgetId && window.turnstile) { const t = window.turnstile.getResponse(widgetId); if (t) return t; } } catch {}
+  const field = container?.querySelector<HTMLInputElement>('input[name="cf-turnstile-response"]');
+  return field?.value || "";
+}
 
 export function HumanCheck() {
   const box = useRef<HTMLDivElement>(null);
@@ -44,6 +53,7 @@ export function HumanCheck() {
     let id: string | undefined;
     loadScript().then(() => {
       if (cancelled || !box.current || !window.turnstile) return;
+      container = box.current;
       id = window.turnstile.render(box.current, { sitekey: SITE_KEY, size: "flexible", appearance: "interaction-only" });
       widgetId = id;
     }).catch(() => {});
@@ -65,7 +75,7 @@ export async function humanFields(): Promise<Record<string, string | number>> {
   const formMs = mountedAt ? Date.now() - mountedAt : 0;
   if (!SITE_KEY) return { formMs };
   for (let i = 0; i < 20; i++) {
-    const token = widgetId && window.turnstile ? window.turnstile.getResponse(widgetId) : "";
+    const token = currentToken();
     if (token) return { "cf-turnstile-response": token, formMs: mountedAt ? Date.now() - mountedAt : formMs };
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
@@ -74,5 +84,7 @@ export async function humanFields(): Promise<Record<string, string | number>> {
 
 // Tokens work once: call after any failed submission so a retry gets a fresh one.
 export function resetHumanCheck() {
-  if (widgetId && window.turnstile) window.turnstile.reset(widgetId);
+  if (!window.turnstile) return;
+  try { if (widgetId) { window.turnstile.reset(widgetId); return; } } catch {}
+  try { if (container) window.turnstile.reset(container as unknown as string); } catch {}
 }
